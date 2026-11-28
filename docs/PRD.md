@@ -176,36 +176,39 @@ React SPA의 클라이언트 라우트다. API 경로는 5장 참고.
 
 ## 4. 데이터 모델
 
+> **테이블·컬럼·타입·기본값·제약의 정의는 [`docs/db_schema.sql`](db_schema.sql)이 기준이다.** 모든 테이블과 컬럼에 한국어 설명(COMMENT)이 있고, 시각화는 [`docs/ERD.html`](ERD.html)에서 본다.
+> 이 장은 테이블 간 관계, 예약 상태, 핵심 제약을 **왜 그렇게 두었는지**만 다룬다. 컬럼을 바꿀 때는 `db_schema.sql`을 먼저 고치고 이 장은 설명이 달라질 때만 고친다.
+
 ```mermaid
 erDiagram
-  SHOP ||--o{ STAFF : has
-  SHOP ||--o{ SERVICE : offers
-  SHOP ||--o{ BUSINESS_HOURS : opens
-  SHOP ||--o{ SCHEDULE_EXCEPTION : closes
-  STAFF ||--o{ STAFF_WORKING_HOURS : works
-  STAFF ||--o{ SCHEDULE_EXCEPTION : takes_off
-  STAFF }o--o{ SERVICE : performs
-  SHOP ||--o{ CUSTOMER : knows
-  CUSTOMER ||--o{ RESERVATION : books
-  STAFF ||--o{ RESERVATION : assigned
-  SERVICE ||--o{ RESERVATION : for
-  RESERVATION ||--o{ RESERVATION_EVENT : history
-  RESERVATION ||--o{ NOTIFICATION_LOG : notified
+  SHOP ||--|| OWNER_ACCOUNT : "운영"
+  SHOP ||--o{ STAFF : "소속"
+  SHOP ||--o{ SERVICE : "판매"
+  SHOP ||--o{ BUSINESS_HOURS : "영업시간"
+  SHOP ||--o{ SCHEDULE_EXCEPTION : "휴무·단축"
+  STAFF ||--o{ SCHEDULE_EXCEPTION : "직원 휴무"
+  STAFF ||--o{ STAFF_WORKING_HOURS : "근무시간"
+  STAFF ||--o{ STAFF_SERVICE : "가능 시술"
+  SERVICE ||--o{ STAFF_SERVICE : "담당 직원"
+  SHOP ||--o{ CUSTOMER : "손님(매장별)"
+  SHOP ||--o{ RESERVATION : "장부"
+  CUSTOMER ||--o{ RESERVATION : "예약"
+  STAFF ||--o{ RESERVATION : "시간 점유"
+  SERVICE ||--o{ RESERVATION : "시술"
+  RESERVATION ||--o{ RESERVATION_EVENT : "상태 이력"
+  RESERVATION ||--o{ NOTIFICATION_LOG : "알림"
+  SHOP ||--o{ IDEMPOTENCY_KEY : "중복 요청 방지"
+  IDEMPOTENCY_KEY }o--|| RESERVATION : "첫 처리 결과"
+  SHOP ||--o{ PHONE_VERIFICATION : "휴대폰 인증"
 ```
 
-| 테이블 | 주요 컬럼 |
-|---|---|
-| shop | id, slug(예약 링크용), name, timezone, booking_lead_minutes, deposit_wait_hours, **cancel_cutoff_type**(DAY_START/HOURS_BEFORE), **cancel_cutoff_hours**(HOURS_BEFORE일 때 1~72), **change_cutoff_type**(DAY_START/HOURS_BEFORE), **change_cutoff_hours**(HOURS_BEFORE일 때 1~72), **max_active_per_customer**(기본 2, null이면 제한 없음), **booking_window_days**(기본 28), **no_show_threshold**(기본 2, null이면 끔), **no_show_action**(REQUIRE_DEPOSIT/REQUIRE_APPROVAL), **risk_deposit_amount**(시술 예약금이 0일 때 적용할 금액), **approval_wait_hours**(기본 12) |
-| staff | id, shop_id, name, active |
-| service | id, shop_id, name, duration_min, buffer_min(정리시간), deposit_amount(0이면 없음) |
-| staff_service | staff_id, service_id |
-| business_hours | shop_id, day_of_week, open_time, close_time |
-| staff_working_hours | staff_id, day_of_week, start_time, end_time |
-| schedule_exception | shop_id, staff_id(null이면 매장 전체), date, type(CLOSED/CUSTOM), start_time, end_time |
-| customer | id, shop_id, name, phone, no_show_count, same_day_cancel_count(손님이 직접 한 당일취소만 집계), **policy_exempt**(사장님이 단골 등에게 제한 해제) |
-| reservation | id, shop_id, staff_id, service_id, customer_id, start_at, end_at, **occupied_until**(= end_at + buffer), status, source(ONLINE/PHONE/WALK_IN), deposit_amount, deposit_status, **confirm_reason**(NORMAL/RISK_DEPOSIT/RISK_APPROVAL), approval_due_at, **cancel_cutoff_at**(예약 생성 시 매장 설정으로 계산해 고정), **change_cutoff_at**(같은 방식, 이 시각 전까지 손님 변경 가능), **cancel_reason**(CUSTOMER/SHOP, 취소 시에만), access_token, created_at |
-| reservation_event | reservation_id, from_status, to_status, actor(CUSTOMER/OWNER/SYSTEM), reason, created_at |
-| notification_log | reservation_id, type(CONFIRM/REMIND/CANCEL/APPROVAL_REQUEST/APPROVED/REJECTED), channel, status, sent_at, clicked_at |
+| 묶음 | 테이블 | 역할 |
+|---|---|---|
+| 매장 설정 | shop, owner_account, staff, service, staff_service, business_hours, staff_working_hours, schedule_exception | 예약 가능 시간 계산의 입력과 매장별 정책 (취소·변경 기준, 노쇼 방지 설정 포함) |
+| 장부 | customer, reservation | 온라인·전화·방문 예약이 모두 기록되는 단일 장부와 매장별 손님 이력 |
+| 이력·알림 | reservation_event, notification_log | 상태 변경 이력, 알림 발송 대기열·결과 (6.3 검증 데이터) |
+| 보조 | idempotency_key, phone_verification | 중복 요청 방지, 회원가입 없는 손님 식별 |
+| 프레임워크 | spring_session, spring_session_attributes, shedlock | 사장님 세션, 스케줄러 중복 실행 방지 (9장) |
 
 ### 예약 상태
 
@@ -229,22 +232,23 @@ stateDiagram-v2
   CONFIRMED --> NO_SHOW: 취소 없이 시작 시각 경과 후 불참
 ```
 
+- **유효 상태**(시간을 점유): PENDING_DEPOSIT, PENDING_APPROVAL, CONFIRMED
+- **종료 상태**: CANCELLED, SAME_DAY_CANCELLED, NO_SHOW, COMPLETED, EXPIRED, REJECTED
+- 모든 상태 전이는 `reservation_event`에 한 행씩 남긴다. 시간·직원 변경(5장 14·15번)은 상태 변경이 아니므로 남기지 않는다.
+
 ### 주요 제약 조건
 
-- **같은 직원의 유효 예약은 시간이 겹칠 수 없다** (6.1의 핵심). PostgreSQL 배제 제약:
-  ```sql
-  CREATE EXTENSION IF NOT EXISTS btree_gist;
-  ALTER TABLE reservation ADD CONSTRAINT no_overlap
-    EXCLUDE USING gist (
-      staff_id WITH =,
-      tstzrange(start_at, occupied_until, '[)') WITH &&
-    ) WHERE (status IN ('PENDING_DEPOSIT', 'PENDING_APPROVAL', 'CONFIRMED'));
-  ```
-  - `'[)'` 반열린 구간: 10:00~11:00 예약 다음에 11:00 시작 예약은 허용
-  - 취소·만료·노쇼 예약은 제약에서 빠져 그 시간이 다시 열림
-  - 입금 대기(PENDING_DEPOSIT)도 시간을 점유: 입금하는 사이 다른 사람이 가져가면 안 됨
-  - 승인 대기(PENDING_APPROVAL)도 같은 이유로 시간을 점유. 거절·기한 초과 시 다시 열림
-- **1인당 예약 개수**: 같은 매장·같은 손님의 `start_at > 현재`이고 상태가 PENDING_DEPOSIT·PENDING_APPROVAL·CONFIRMED인 예약 수 < `max_active_per_customer`. 같은 손님이 동시에 **서로 다른 시간**으로 예약을 보내면 시간 겹침 제약에는 걸리지 않으므로, 개수 제한은 손님 단위 잠금으로 직렬화한다.
+제약 이름은 `db_schema.sql`과 같다.
+
+- **같은 직원의 유효 예약은 시간이 겹칠 수 없다** (`no_overlap`, 6.1의 핵심)
+  - PostgreSQL 배제 제약으로 직원별 `[start_at, occupied_until)` 구간 겹침을 막는다. `occupied_until`은 시술 종료 + 정리시간이다.
+  - 반열린 구간이라 10:00~11:00 예약 다음 11:00 시작 예약은 허용한다.
+  - 유효 상태만 대상이다. 취소·만료·노쇼 등 종료 상태가 되면 그 시간이 다시 열린다.
+  - 입금 대기·승인 대기도 시간을 점유한다. 입금하거나 승인을 기다리는 사이 다른 사람이 가져가면 안 되기 때문이다.
+  - 위반 시 SQLState `23P01` → API 409 SLOT_TAKEN (10장 오류 처리).
+- **매장 간 데이터가 섞이지 않는다** (`fk_reservation_*`, `fk_staff_service_*`)
+  - 예약은 `(직원·시술·손님 id, shop_id)` 복합 FK로, 직원-시술 매핑은 `(직원·시술 id, shop_id)` 복합 FK로 참조한다. 애플리케이션 버그가 있어도 다른 매장의 직원·시술·손님으로 예약하거나 매핑할 수 없다.
+- **1인당 예약 개수**: 같은 매장·같은 손님의 `start_at > 현재`인 유효 예약 수 < `max_active_per_customer`. 같은 손님이 동시에 **서로 다른 시간**으로 예약을 보내면 시간 겹침 제약에는 걸리지 않으므로, 개수 제한은 손님 단위 잠금으로 직렬화한다.
   - **문제:** 첫 예약 손님은 `customer` 행이 아직 없다. 이때 `SELECT ... FOR UPDATE`는 잠글 행이 없어 아무것도 잠그지 못하고, 동시에 들어온 요청들이 모두 "0건"으로 세어 제한을 넘겨 예약이 만들어질 수 있다.
   - **해결:** 예약 생성 트랜잭션 안에서 `customer` 행을 먼저 만들고(이미 있으면 아무것도 안 함), 그 행을 잠근 뒤 센다.
   ```sql
@@ -268,9 +272,16 @@ stateDiagram-v2
   - 격리 수준은 **READ COMMITTED**여야 한다. 문장마다 새 스냅샷을 쓰므로 ③이 잠금을 기다리는 동안 앞 트랜잭션이 커밋한 예약을 볼 수 있다. REPEATABLE READ 이상이면 트랜잭션 시작 시점 스냅샷으로 세거나 직렬화 오류가 나므로 쓰지 않는다.
   - 잠금은 `(shop_id, phone)` 하나에만 걸리므로 다른 손님의 예약은 기다리지 않는다. 직원·시간 겹침 판정(배제 제약)과는 독립적으로 동작한다.
   - 노쇼 기준 판정(②에서 읽은 `no_show_count`)도 같은 잠금 안에서 읽어, 판정 도중 노쇼 처리가 끼어드는 경우를 막는다.
-- `start_at < end_at <= occupied_until` (CHECK)
-- `customer (shop_id, phone)` 유니크: 매장 안에서 같은 손님은 하나로 묶여야 노쇼 이력이 쌓임
-- `shop.slug` 유니크, `reservation.access_token` 유니크
+- **손님은 매장별로 하나** (`uq_customer_shop_phone`): 같은 매장의 같은 휴대폰 번호는 한 손님으로 묶여야 노쇼·당일취소 이력이 쌓인다. 다른 매장 이력은 공유하지 않는다 (8장 질문 3).
+- **상태와 값이 어긋나지 않는다** (CHECK)
+  - 시각 순서: `start_at < end_at <= occupied_until`
+  - 취소 이유(`cancel_reason`)는 취소 상태일 때만 있고, 매장 사정(SHOP) 취소는 당일취소가 될 수 없다 (1장, 5장 8번)
+  - 입금 대기면 입금 기한이 있고, 노쇼 기준 승인 방식이면 승인 기한이 있다
+  - 매장 정책 값의 범위(마감 1~72시간, 기준 횟수 1 이상 등)와 방식별 필수 값
+- **권한 토큰은 평문으로 저장하지 않는다**
+  - 예약 접근 토큰(`/r/{토큰}`)과 알림 링크 토큰(`/api/l/{토큰}`)은 그 자체가 예약 조회·취소·변경 권한이다.
+  - 조회용 SHA-256 해시(유니크)와, 알림 링크를 다시 만들 때만 복호화하는 AES-256-GCM 암호문만 저장한다. 키는 DB 밖에 둔다. DB만 유출돼서는 토큰을 복원할 수 없다.
+  - 같은 이유로 멱등 키는 응답 본문(토큰 포함)을 저장하지 않고 처음 만든 예약 ID만 저장한다.
 
 ---
 
@@ -290,7 +301,7 @@ stateDiagram-v2
 | 8 | `PATCH /api/owner/reservations/{id}/status` | toStatus(CONFIRMED/COMPLETED/NO_SHOW/CANCELLED), CANCELLED일 때 cancelReason(CUSTOMER/SHOP) 필수, 사유 메모 | 200 변경 후 상태 | **409 INVALID_TRANSITION** |
 | 9 | `PUT /api/owner/staff/{id}/working-hours` | 요일별 근무시간 | 200 | 409 CONFLICTS_WITH_RESERVATIONS(기존 예약과 충돌 시 목록 반환) |
 | 10 | `POST /api/owner/schedule-exceptions` | 날짜, 직원(선택), CLOSED/CUSTOM | 201 | 409 CONFLICTS_WITH_RESERVATIONS |
-| 11 | `PUT /api/owner/shop/booking-policy` | cancelCutoffType, cancelCutoffHours, changeCutoffType, changeCutoffHours, maxActivePerCustomer, bookingWindowDays, noShowThreshold, noShowAction, riskDepositAmount, approvalWaitHours | 200 저장된 설정 | 422 INVALID_POLICY |
+| 11 | `PUT /api/owner/shop/booking-policy` | bookingLeadMinutes, slotIntervalMinutes, depositWaitHours, cancelCutoffType, cancelCutoffHours, changeCutoffType, changeCutoffHours, maxActivePerCustomer, bookingWindowDays, noShowThreshold, noShowAction, riskDepositAmount, approvalWaitHours | 200 저장된 설정 | 422 INVALID_POLICY |
 | 12 | `POST /api/owner/reservations/{id}/approve` · `/reject` | 사유(거절 시 선택) | 200 CONFIRMED / REJECTED | 409 INVALID_TRANSITION (승인 대기가 아님·기한 초과) |
 | 13 | `PATCH /api/owner/customers/{id}` | policyExempt | 200 | 404 |
 | 14 | `PATCH /api/reservations/{accessToken}` | startAt, staffId(선택, 생략 시 기존 직원) | 200 변경된 예약(시작·종료 시각, 직원, 상태 그대로), 새 취소·변경 마감 시각 | **409 CHANGE_CLOSED**(변경 마감 시각 경과), **409 SLOT_TAKEN**, 409 NOT_CHANGEABLE(취소·완료 등 종료된 예약), 422 OUTSIDE_BOOKING_WINDOW, 422 OUTSIDE_HOURS |
@@ -443,7 +454,7 @@ SPEC의 기술 조건(Java 17 이상, Spring Boot 3.x, JPA 또는 MyBatis, 관�
 | DB 마이그레이션 | Flyway | 배제 제약·부분 인덱스는 JPA 자동 DDL로 만들 수 없어 SQL 마이그레이션으로 관리 |
 | 캐시 | 1차 없음 | 6.2의 결정대로 가능 시간은 매번 계산. 규모가 커지면 캐시 도입 (규칙·예약 변경 시 무효화) |
 | 인증 (사장님) | Spring Security, 세션 쿠키(HttpOnly, Secure, SameSite=Lax) + Spring Session JDBC, BCrypt | SPA와 API를 같은 도메인으로 서비스하므로 JWT보다 세션이 단순하고 즉시 로그아웃·강제 만료가 쉽다. 세션을 DB에 두어 서버 재시작·증설에도 유지 |
-| 인증 (손님) | 휴대폰 인증번호(SMS) → 10분짜리 서명 토큰, 예약별 `access_token`(무작위 128비트 이상) | 회원가입 없이 예약 (2장 뺄 기능). 예약 조회·취소·변경은 `access_token`이 권한 |
+| 인증 (손님) | 휴대폰 인증번호(SMS) → 10분짜리 서명 토큰, 예약별 접근 토큰(무작위 256비트, DB에는 해시·암호문만 저장) | 회원가입 없이 예약 (2장 뺄 기능). 예약 조회·취소·변경은 접근 토큰이 권한 (4장 주요 제약) |
 | 알림 | 카카오 알림톡 + SMS 대체 발송 (발송 대행사 API) | 국내 도달·확인율 |
 | 배치·스케줄러 | Spring `@Scheduled` + ShedLock | 리마인드 발송, 입금·승인 기한 만료, "방문/노쇼 확인 필요" 표시. 서버가 2대 이상이 돼도 한 번만 실행되게 ShedLock으로 잠금 |
 | 인프라 | Docker, 클라우드 서울 리전 VM 1대 + 관리형 PostgreSQL, Nginx | 2명이 운영할 수 있는 최소 구성. Nginx가 HTTPS 종료, SPA 정적 파일, `/api` 프록시를 맡는다 |
@@ -521,7 +532,7 @@ sequenceDiagram
 ```
 
 - **알림은 트랜잭션 밖에서 보낸다.** 예약과 알림 등록을 같은 트랜잭션에 커밋하고(트랜잭셔널 아웃박스), 실제 발송은 워커가 한다. 대행사가 느리거나 실패해도 예약은 성공하고, 예약이 롤백되면 알림도 나가지 않는다.
-- **멱등 키**는 `(shop_id, Idempotency-Key)`를 유니크로 저장하고 첫 응답을 24시간 보관한다. 같은 키로 다시 오면 저장된 응답을 그대로 돌려준다.
+- **멱등 키**는 `(shop_id, Idempotency-Key)`를 유니크로 저장하고 처음 만든 예약 ID를 24시간 보관한다. 같은 키로 다시 오면 그 예약으로 첫 응답과 같은 응답을 다시 만들어 돌려준다 (응답에 토큰이 들어가므로 응답 자체는 저장하지 않음).
 - **시각 처리:** DB는 `timestamptz`, 서버는 UTC로 동작하고, 영업시간·마감 시각 계산과 화면 표시는 `shop.timezone`(Asia/Seoul)으로 한다.
 - **외부 연동은 알림 대행사 하나뿐이다.** 결제(PG)와 소셜 로그인은 2차 (2장 뺄 기능).
 
@@ -598,7 +609,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 | **가용성** | 월 가용성 99.5% 이상. 배포는 예약이 적은 새벽에 하고 짧은 중단을 허용 (1차는 서버 1대) | 외부 헬스체크(`/actuator/health`) 1분 간격 감시 |
 | **백업·복구** | 관리형 DB 자동 백업 일 1회 + 시점 복구 7일. 복구 목표: 데이터 손실 5분 이내(RPO), 서비스 복구 4시간 이내(RTO) | 출시 전 복구 리허설 1회 |
 | **알림 신뢰성** | 알림 실패가 예약 처리에 영향 없음. 알림톡 실패 시 SMS로 대체, 일시 오류는 최대 3회 재시도. 리마인드는 예정 시각 10분 이내 발송 | `notification_log`의 발송 상태·지연 시간 지표, 실패율 5% 초과 시 경보 |
-| **보안** | HTTPS 전용(HSTS). 사장님 API는 세션 + CSRF 토큰. 비밀번호 BCrypt. 모든 `/api/owner/**`는 대상 데이터가 로그인한 매장 소유인지 확인 (아니면 403). `access_token`은 추측 불가한 무작위 값. 입력값은 Bean Validation으로 검증 | 매장 간 접근 차단 테스트, 출시 전 OWASP Top 10 기준 점검 (11주차) |
+| **보안** | HTTPS 전용(HSTS). 사장님 API는 세션 + CSRF 토큰. 비밀번호 BCrypt. 모든 `/api/owner/**`는 대상 데이터가 로그인한 매장 소유인지 확인 (아니면 403). 예약 접근 토큰·링크 토큰은 추측 불가한 무작위 값이고 DB에는 해시·암호문만 저장(암호화 키는 DB 밖). 입력값은 Bean Validation으로 검증 | 매장 간 접근 차단 테스트, 출시 전 OWASP Top 10 기준 점검 (11주차) |
 | **휴대폰 인증 남용 방지** | 인증번호 3분 유효, 5회 틀리면 해당 번호 10분 잠금. 발송은 번호당 시간당 5회, IP당 시간당 20회까지 | 발송 건수 지표, 한도 초과 시 경보 (SMS 비용 폭주 방지) |
 | **개인정보** | 수집 항목은 이름·휴대폰 번호뿐. 예약 시 수집·이용 동의. 사장님 외에는 손님 연락처를 보지 못함. 로그·오류 추적에는 번호를 마스킹(010-****-1234). DB 저장 시 암호화(관리형 DB 기본 암호화) | 로그 샘플 점검 |
 | **확장성** | API 서버는 상태를 두지 않음(세션은 DB). 스케줄러는 ShedLock으로 중복 실행 방지. 서버를 2대 이상으로 늘려도 코드 변경 없음 | 로컬에서 2대 띄워 스케줄러 중복 실행 없음 확인 |
