@@ -194,15 +194,20 @@ COMMENT ON COLUMN service.updated_at IS '마지막 수정 시각';
 -- 5. staff_service — 직원별 가능 시술
 -- =============================================================================
 CREATE TABLE staff_service (
-    staff_id    bigint NOT NULL REFERENCES staff (id),
-    service_id  bigint NOT NULL REFERENCES service (id),
+    shop_id     bigint NOT NULL REFERENCES shop (id),
+    staff_id    bigint NOT NULL,
+    service_id  bigint NOT NULL,
 
-    PRIMARY KEY (staff_id, service_id)
+    PRIMARY KEY (staff_id, service_id),
+    -- 같은 매장의 직원·시술끼리만 연결 (다른 매장 직원과 시술의 매핑 차단)
+    CONSTRAINT fk_staff_service_staff   FOREIGN KEY (staff_id, shop_id)   REFERENCES staff (id, shop_id),
+    CONSTRAINT fk_staff_service_service FOREIGN KEY (service_id, shop_id) REFERENCES service (id, shop_id)
 );
 
-COMMENT ON TABLE  staff_service IS '직원이 할 수 있는 시술 매핑 (N:M). 가능 시간 계산과 "직원 상관없음" 선택 시 후보 직원 결정에 사용';
-COMMENT ON COLUMN staff_service.staff_id IS '직원 ID (FK → staff)';
-COMMENT ON COLUMN staff_service.service_id IS '시술 ID (FK → service)';
+COMMENT ON TABLE  staff_service IS '직원이 할 수 있는 시술 매핑 (N:M). 가능 시간 계산과 "직원 상관없음" 선택 시 후보 직원 결정에 사용. 직원과 시술이 같은 매장일 때만 연결 가능 (복합 FK)';
+COMMENT ON COLUMN staff_service.shop_id IS '매장 ID (FK → shop). 직원·시술 복합 FK의 매장 일치 기준으로, 다른 매장의 직원과 시술을 잇는 매핑을 DB에서 차단 [보완]';
+COMMENT ON COLUMN staff_service.staff_id IS '직원 ID (FK → staff, 같은 매장)';
+COMMENT ON COLUMN staff_service.service_id IS '시술 ID (FK → service, 같은 매장)';
 
 
 -- =============================================================================
