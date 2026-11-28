@@ -11,7 +11,7 @@
 
 | ID | 이름 | 주차 | 상태 | 진행 | 비고 |
 |---|---|---|---|---|---|
-| M0 | 개발 기반 | 1 | 진행 중 | 5/9 | |
+| M0 | 개발 기반 | 1 | 진행 중 | 6/9 | |
 | M1 | 데이터 모델 | 1~2 | 시작 전 | 0/8 | |
 | M2 | 사장님 인증·매장 설정 | 2~3 | 시작 전 | 0/10 | |
 | M3 | 가능 시간 계산 | 4 | 시작 전 | 0/8 | |
@@ -21,7 +21,7 @@
 | M7 | 알림·스케줄러 | 9 | 시작 전 | 0/9 | M7-3 대행사 결정 필요 |
 | M8 | 노쇼 처리·확정 조건 | 10 | 시작 전 | 0/8 | 일정 지연 시 축소 대상 |
 | M9 | 품질·출시 | 11~12 | 시작 전 | 0/10 | |
-| **합계** | | | | **5/93** | |
+| **합계** | | | | **6/93** | |
 
 상태 값: 시작 전 / 진행 중 / 완료 / 막힘
 
@@ -35,7 +35,7 @@
 - [x] M0-3 공통 설정 (프로파일, UTC, Clock, Jackson, 로그)
 - [x] M0-4 전역 예외 처리 (ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler, Security 핸들러)
 - [x] M0-5 Testcontainers 테스트 기반
-- [ ] M0-6 프론트 프로젝트 생성 (Vite, Router 전체 경로, TanStack Query, API 래퍼)
+- [x] M0-6 프론트 프로젝트 생성 (Vite, Router 전체 경로, TanStack Query, API 래퍼)
 - [ ] M0-7 로컬 개발 환경 (docker-compose, Vite 프록시)
 - [ ] M0-8 CI (GitHub Actions)
 - [ ] M0-9 관리형 PostgreSQL btree_gist 지원 확인
@@ -160,6 +160,8 @@
 |---|---|---|---|
 | 2026-11-28 | PLAN 5장 S1~S14 | PRD에 없던 테이블·컬럼·API를 계획 단계에서 보완 | 구현에 필요하지만 PRD에 빠진 항목. PRD 반영 여부 검토 필요 |
 | 2026-11-28 | S10, S15, P12 | 링크 추적 경로에 순차 ID 대신 무작위 토큰 사용. 예약·링크 토큰은 해시(조회) + AES-256-GCM 암호문(링크 재생성)으로만 저장, 멱등 키는 응답 대신 reservation_id 저장 | 순차 ID로 모든 예약 토큰을 얻을 수 있었고, DB 유출 시 평문 토큰으로 예약을 조작할 수 있었음 |
+| 2026-11-28 | M0-6 | 프론트 린터는 ESLint 대신 create-vite 기본값인 oxlint + Prettier 사용. 버전: React 19, React Router 8, Vite 8, TypeScript 7, Vitest 5 | 현재 템플릿 기본 구성을 따르면 설정 유지 비용이 적음 |
+| 2026-11-28 | M0-2 | 백엔드: Spring Boot 3.5.16, QueryDSL은 OpenFeign 6.12(Hibernate 6.6 호환), ShedLock 6.11. Spring Session 만료 정리 작업은 세션 테이블이 생기는 M1-4 전까지 끔(`cleanup-cron: "-"`) | com.querydsl 5.x는 유지보수가 멈춤 |
 
 ---
 
