@@ -586,9 +586,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   | 400 | INVALID_INPUT, INVALID_DATE |
   | 401 | UNAUTHENTICATED, PHONE_NOT_VERIFIED |
   | 403 | FORBIDDEN (다른 매장 데이터 접근) |
-  | 404 | SHOP_NOT_FOUND, RESERVATION_NOT_FOUND |
+  | 404 | NOT_FOUND, SHOP_NOT_FOUND, RESERVATION_NOT_FOUND |
+  | 405 · 415 | METHOD_NOT_ALLOWED, UNSUPPORTED_MEDIA_TYPE (Spring MVC 표준 예외) |
   | 409 | SLOT_TAKEN, RESERVATION_LIMIT_EXCEEDED, ALREADY_CLOSED, CHANGE_CLOSED, NOT_CHANGEABLE, INVALID_TRANSITION, CONFLICTS_WITH_RESERVATIONS |
-  | 422 | OUTSIDE_HOURS, OUTSIDE_BOOKING_WINDOW, INVALID_POLICY |
+  | 422 | OUTSIDE_HOURS, OUTSIDE_BOOKING_WINDOW, INVALID_POLICY, VERIFICATION_FAILED |
+  | 429 | VERIFICATION_RATE_LIMITED (휴대폰 인증 남용 한도) |
   | 500 | INTERNAL_ERROR |
 
 - **배제 제약 위반은 트랜잭션 안에서 터지게 한다.** JPA는 INSERT를 커밋 시점까지 미룰 수 있어, 그러면 예외가 다른 형태(`TransactionSystemException` 등)로 감싸져 나온다. 예약 저장은 네이티브 INSERT나 `saveAndFlush`로 즉시 실행해 `DataIntegrityViolationException`으로 올라오게 한다. 판별은 SQLState `23P01`과 제약 이름 `no_overlap`을 함께 확인한다.

@@ -31,7 +31,7 @@ dependencies {
     implementation("io.github.openfeign.querydsl:querydsl-jpa:$querydslVersion")
     annotationProcessor("io.github.openfeign.querydsl:querydsl-apt:$querydslVersion:jpa")
     annotationProcessor("jakarta.persistence:jakarta.persistence-api")
-    runtimeOnly("org.postgresql:postgresql")
+    implementation("org.postgresql:postgresql")   // 제약 위반 판별에 PSQLException 사용
 
     // 스키마는 Flyway 단독 관리 (배제 제약·부분 인덱스는 JPA DDL로 표현 불가)
     implementation("org.flywaydb:flyway-core")

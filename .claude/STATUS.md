@@ -11,7 +11,7 @@
 
 | ID | 이름 | 주차 | 상태 | 진행 | 비고 |
 |---|---|---|---|---|---|
-| M0 | 개발 기반 | 1 | 진행 중 | 3/9 | |
+| M0 | 개발 기반 | 1 | 진행 중 | 4/9 | |
 | M1 | 데이터 모델 | 1~2 | 시작 전 | 0/8 | |
 | M2 | 사장님 인증·매장 설정 | 2~3 | 시작 전 | 0/10 | |
 | M3 | 가능 시간 계산 | 4 | 시작 전 | 0/8 | |
@@ -21,7 +21,7 @@
 | M7 | 알림·스케줄러 | 9 | 시작 전 | 0/9 | M7-3 대행사 결정 필요 |
 | M8 | 노쇼 처리·확정 조건 | 10 | 시작 전 | 0/8 | 일정 지연 시 축소 대상 |
 | M9 | 품질·출시 | 11~12 | 시작 전 | 0/10 | |
-| **합계** | | | | **3/93** | |
+| **합계** | | | | **4/93** | |
 
 상태 값: 시작 전 / 진행 중 / 완료 / 막힘
 
@@ -33,7 +33,7 @@
 - [x] M0-1 저장소 구조·README
 - [x] M0-2 백엔드 프로젝트 생성 (Java 21, Spring Boot 3.x, 의존성, 패키지)
 - [x] M0-3 공통 설정 (프로파일, UTC, Clock, Jackson, 로그)
-- [ ] M0-4 전역 예외 처리 (ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler, Security 핸들러)
+- [x] M0-4 전역 예외 처리 (ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler, Security 핸들러)
 - [ ] M0-5 Testcontainers 테스트 기반
 - [ ] M0-6 프론트 프로젝트 생성 (Vite, Router 전체 경로, TanStack Query, API 래퍼)
 - [ ] M0-7 로컬 개발 환경 (docker-compose, Vite 프록시)
