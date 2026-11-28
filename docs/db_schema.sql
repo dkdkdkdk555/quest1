@@ -12,6 +12,11 @@
 --   - 휴대폰 번호는 숫자만 저장 (예: 01012345678)
 --   - 매장 간 데이터 섞임을 막기 위해 예약은 (id, shop_id) 복합 FK로 같은 매장의
 --     직원·시술·손님만 참조한다
+--   - 외부로 나가는 권한 토큰(예약 access_token, 알림 link_token)은 평문으로 저장하지 않는다.
+--     *_hash  = SHA-256(토큰) 16진수 64자. 들어온 토큰을 해시해 조회 (유니크)
+--     *_enc   = AES-256-GCM 암호문 "{키버전}:{base64url(IV 12바이트 ‖ 암호문 ‖ 태그)}".
+--               알림 링크를 다시 만들 때만 복호화. 키는 DB 밖(환경변수·KMS)에 둔다
+--     DB만 유출돼서는 토큰을 복원할 수 없다
 -- =============================================================================
 
 -- 배제 제약(EXCLUDE USING gist)에서 bigint(=)와 tstzrange(&&)를 함께 쓰기 위한 확장
@@ -344,7 +349,8 @@ CREATE TABLE reservation (
     change_cutoff_at    timestamptz NOT NULL,
     cancel_reason       varchar(10),
 
-    access_token        varchar(64) NOT NULL,
+    access_token_hash   char(64)     NOT NULL,
+    access_token_enc    varchar(200) NOT NULL,
     created_at          timestamptz NOT NULL DEFAULT now(),
     updated_at          timestamptz NOT NULL DEFAULT now(),
 
@@ -353,7 +359,8 @@ CREATE TABLE reservation (
     CONSTRAINT fk_reservation_service  FOREIGN KEY (service_id, shop_id)  REFERENCES service (id, shop_id),
     CONSTRAINT fk_reservation_customer FOREIGN KEY (customer_id, shop_id) REFERENCES customer (id, shop_id),
 
-    CONSTRAINT uq_reservation_access_token UNIQUE (access_token),
+    CONSTRAINT uq_reservation_access_token_hash UNIQUE (access_token_hash),
+    CONSTRAINT chk_reservation_access_token_hash CHECK (access_token_hash ~ '^[0-9a-f]{64}$'),
 
     CONSTRAINT chk_reservation_time_order CHECK (start_at < end_at AND end_at <= occupied_until),
     CONSTRAINT chk_reservation_status CHECK (status IN (
@@ -413,7 +420,8 @@ COMMENT ON COLUMN reservation.approval_due_at IS '승인 기한. RISK_APPROVAL�
 COMMENT ON COLUMN reservation.cancel_cutoff_at IS '취소 기준 시각. 이 시각 전 취소는 CANCELLED, 이후~시작 전 취소는 SAME_DAY_CANCELLED. 예약 생성 시 매장 설정으로 계산해 고정, 예약 변경 시에만 재계산 (PRD 1장)';
 COMMENT ON COLUMN reservation.change_cutoff_at IS '변경 마감 시각. 이 시각 전까지 손님이 횟수 제한 없이 시간·직원 변경 가능. 생성 시 계산해 고정, 변경 시 재계산 (PRD 5장 14번)';
 COMMENT ON COLUMN reservation.cancel_reason IS '취소 이유. CUSTOMER=손님 요청(손님 직접 또는 사장님 대리 처리), SHOP=매장 사정(항상 CANCELLED). 취소 상태일 때만 값이 있음 (PRD 5장 8번)';
-COMMENT ON COLUMN reservation.access_token IS '예약 접근 토큰. 손님이 /r/{access_token} 링크로 조회·취소·변경하는 권한 자체. 추측 불가한 무작위 값(128비트 이상, base64url) (유니크)';
+COMMENT ON COLUMN reservation.access_token_hash IS '예약 접근 토큰의 SHA-256 해시(16진수 64자). 토큰 원문은 손님이 /r/{토큰} 링크로 조회·취소·변경하는 권한 자체(무작위 256비트, base64url)이며 DB에는 저장하지 않음. 요청으로 들어온 토큰을 해시해 이 컬럼으로 예약을 찾는다 (유니크) [보완 S15]';
+COMMENT ON COLUMN reservation.access_token_enc IS '예약 접근 토큰의 AES-256-GCM 암호문 "{키버전}:{base64url(IV‖암호문‖태그)}". 리마인드·변경 알림이나 링크 리다이렉트에서 /r/{토큰} 링크를 다시 만들 때만 복호화. 키는 DB 밖에 보관 [보완 S15]';
 COMMENT ON COLUMN reservation.created_at IS '예약 생성 시각. start_at과의 간격이 리드타임 분석 데이터 (PRD 6.3)';
 COMMENT ON COLUMN reservation.updated_at IS '마지막 수정 시각';
 
@@ -462,15 +470,20 @@ CREATE TABLE notification_log (
     attempt_count    integer      NOT NULL DEFAULT 0,
     next_attempt_at  timestamptz  NOT NULL DEFAULT now(),
     dedupe_key       varchar(100),
-    link_token       varchar(32),
+    link_token_hash  char(64),
+    link_token_enc   varchar(200),
     last_error       varchar(500),
     sent_at          timestamptz,
     clicked_at       timestamptz,
     created_at       timestamptz  NOT NULL DEFAULT now(),
 
     CONSTRAINT uq_notification_log_dedupe UNIQUE (dedupe_key),
-    CONSTRAINT uq_notification_log_link_token UNIQUE (link_token),
-    CONSTRAINT chk_notification_log_link_token CHECK (recipient_type <> 'CUSTOMER' OR link_token IS NOT NULL),
+    CONSTRAINT uq_notification_log_link_token_hash UNIQUE (link_token_hash),
+    CONSTRAINT chk_notification_log_link_token CHECK (
+        (link_token_hash IS NULL) = (link_token_enc IS NULL) AND
+        (link_token_hash IS NULL OR link_token_hash ~ '^[0-9a-f]{64}$') AND
+        (recipient_type <> 'CUSTOMER' OR link_token_hash IS NOT NULL)
+    ),
     CONSTRAINT chk_notification_log_type CHECK (type IN (
         'CONFIRM', 'REMIND', 'CANCEL', 'APPROVAL_REQUEST', 'APPROVED', 'REJECTED', 'CHANGE', 'EXPIRED'
     )),
@@ -484,18 +497,19 @@ CREATE INDEX ix_notification_log_pending     ON notification_log (next_attempt_a
 CREATE INDEX ix_notification_log_reservation ON notification_log (reservation_id);
 
 COMMENT ON TABLE  notification_log IS '알림 발송 대기열이자 발송 이력. 예약 처리와 같은 트랜잭션에서 PENDING으로 쌓고, 워커가 알림톡(실패 시 SMS)으로 발송 (PRD 10장 아웃박스). 리마인드 도달·클릭 데이터로 노쇼 대책 효과를 검증 (PRD 6.3)';
-COMMENT ON COLUMN notification_log.id IS '알림 ID (PK). 순차 번호라 추측 가능하므로 외부 링크에 노출하지 않음 (링크는 link_token 사용)';
+COMMENT ON COLUMN notification_log.id IS '알림 ID (PK). 순차 번호라 추측 가능하므로 외부 링크에 노출하지 않음 (링크는 링크 토큰 사용)';
 COMMENT ON COLUMN notification_log.reservation_id IS '관련 예약 ID (FK → reservation)';
 COMMENT ON COLUMN notification_log.type IS '알림 유형. CONFIRM=예약 확정·입금/승인 대기 안내, REMIND=리마인드, CANCEL=취소, APPROVAL_REQUEST=사장님 승인 요청, APPROVED=승인, REJECTED=거절, CHANGE=예약 변경(사장님 통지) [보완], EXPIRED=기한 만료 [보완]';
 COMMENT ON COLUMN notification_log.recipient_type IS '수신자 구분. CUSTOMER=손님, OWNER=사장님 [보완 S5]';
 COMMENT ON COLUMN notification_log.recipient_phone IS '수신 휴대폰 번호 (발송 시점 기준 스냅샷) [보완 S5]';
 COMMENT ON COLUMN notification_log.channel IS '실제 발송 채널. ALIMTALK=카카오 알림톡, SMS=문자(알림톡 실패 시 대체). 발송 전에는 NULL';
 COMMENT ON COLUMN notification_log.status IS '발송 상태. PENDING=발송 대기, SENT=발송 완료, FAILED=재시도 후 최종 실패, SKIPPED=발송 직전 예약 취소·시간 변경 등으로 보내지 않음';
-COMMENT ON COLUMN notification_log.payload IS '템플릿 변수 (매장명, 일시, 링크, 취소 기준 안내 등) [보완 S5]';
+COMMENT ON COLUMN notification_log.payload IS '템플릿 변수 (매장명, 일시, 취소 기준 안내 등). 링크·토큰 원문은 넣지 않고 발송 시점에 link_token_enc로 만든다 [보완 S5]';
 COMMENT ON COLUMN notification_log.attempt_count IS '발송 시도 횟수 (최대 3회 재시도) [보완 S5]';
 COMMENT ON COLUMN notification_log.next_attempt_at IS '다음 발송 시도 가능 시각. 워커는 이 시각이 지난 PENDING만 가져감 (재시도 백오프) [보완 S5]';
 COMMENT ON COLUMN notification_log.dedupe_key IS '중복 발송 방지 키 (예: REMIND:D1:{예약ID}:{시작시각}). 리마인드가 두 번 생성되지 않게 유니크 [보완 S5]';
-COMMENT ON COLUMN notification_log.link_token IS '링크 클릭 추적용 무작위 토큰(128비트, base64url 22자). 메시지 링크 /api/l/{link_token} 의 경로값으로, 클릭 시 clicked_at 기록 후 /r/{access_token} 으로 리다이렉트. 추측 불가해야 access_token 유출을 막을 수 있음. 손님 알림은 필수, 사장님 알림은 NULL (유니크) [보완 S10]';
+COMMENT ON COLUMN notification_log.link_token_hash IS '링크 클릭 추적 토큰의 SHA-256 해시(16진수 64자). 토큰 원문(무작위 128비트, base64url 22자)은 메시지 링크 /api/l/{토큰} 의 경로값이며 DB에 저장하지 않음. 클릭 시 해시로 이 알림을 찾아 clicked_at 기록 후 예약 토큰을 복호화해 /r/{예약 토큰} 으로 리다이렉트. 손님 알림은 필수, 사장님 알림은 NULL (유니크) [보완 S10·S15]';
+COMMENT ON COLUMN notification_log.link_token_enc IS '링크 클릭 추적 토큰의 AES-256-GCM 암호문. 워커가 발송(재시도 포함) 직전에 복호화해 메시지 링크를 만든다. payload에는 링크·토큰 원문을 넣지 않음 [보완 S15]';
 COMMENT ON COLUMN notification_log.last_error IS '마지막 발송 실패 사유 (대행사 응답 코드 등)';
 COMMENT ON COLUMN notification_log.sent_at IS '발송 완료 시각';
 COMMENT ON COLUMN notification_log.clicked_at IS '메시지 속 링크 최초 클릭 시각. 리마인드 클릭 vs 미클릭 노쇼율 비교 데이터 (PRD 6.3)';
@@ -509,8 +523,7 @@ CREATE TABLE idempotency_key (
     shop_id          bigint       NOT NULL REFERENCES shop (id),
     idem_key         varchar(100) NOT NULL,
     request_hash     varchar(64)  NOT NULL,
-    response_status  integer,
-    response_body    jsonb,
+    reservation_id   bigint       REFERENCES reservation (id),
     created_at       timestamptz  NOT NULL DEFAULT now(),
 
     PRIMARY KEY (shop_id, idem_key)
@@ -518,12 +531,11 @@ CREATE TABLE idempotency_key (
 
 CREATE INDEX ix_idempotency_key_created ON idempotency_key (created_at);
 
-COMMENT ON TABLE  idempotency_key IS '예약 생성 API의 Idempotency-Key 기록. 버튼 중복 클릭·네트워크 재시도로 같은 요청이 여러 번 와도 예약은 하나만 만들고 첫 응답을 그대로 돌려준다. 24시간 보관 후 삭제 (PRD 5장 3번) [보완 S6]';
+COMMENT ON TABLE  idempotency_key IS '예약 생성 API의 Idempotency-Key 기록. 버튼 중복 클릭·네트워크 재시도로 같은 요청이 여러 번 와도 예약은 하나만 만들고 같은 예약으로 응답한다. 응답 본문에는 예약 접근 토큰이 들어가므로 응답을 저장하지 않고 reservation_id로 다시 만든다. 24시간 보관 후 삭제 (PRD 5장 3번) [보완 S6·S15]';
 COMMENT ON COLUMN idempotency_key.shop_id IS '매장 ID (FK → shop). 키의 유효 범위';
 COMMENT ON COLUMN idempotency_key.idem_key IS '클라이언트가 보낸 Idempotency-Key 헤더 값 (예약어 key 회피를 위해 이름 변경)';
 COMMENT ON COLUMN idempotency_key.request_hash IS '요청 본문 해시(SHA-256). 같은 키로 다른 내용이 오면 거부';
-COMMENT ON COLUMN idempotency_key.response_status IS '첫 처리의 HTTP 응답 상태 코드 (처리 완료 시 기록)';
-COMMENT ON COLUMN idempotency_key.response_body IS '첫 처리의 응답 본문. 재요청 시 그대로 반환';
+COMMENT ON COLUMN idempotency_key.reservation_id IS '첫 처리에서 만든 예약 ID (FK → reservation). 키 행은 예약 생성과 같은 트랜잭션에서 만들고 커밋 직전에 이 값을 채우므로, 커밋된 행에는 항상 값이 있다. 재요청 시 이 예약으로 응답을 다시 만든다(토큰은 access_token_enc 복호화)';
 COMMENT ON COLUMN idempotency_key.created_at IS '최초 요청 시각 (24시간 후 정리 대상)';
 
 

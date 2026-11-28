@@ -30,6 +30,7 @@ PRD 2장 "넣을 기능"을 개발자 2명(A: 백엔드 중심, B: 프론트 중
 | P9 | DB 관련 테스트는 **Testcontainers PostgreSQL 16**으로만 한다. H2 금지 | PRD 9장 |
 | P10 | 사장님 수동 등록(7번)·사장님 변경(15번)에는 1인당 개수·최대 예약 기간·노쇼 기준·변경 마감을 적용하지 않는다. 시간 겹침과 영업·근무시간은 똑같이 막는다 | PRD 5장 |
 | P11 | 사장님·직원이 처리한 취소는 손님의 당일취소 횟수에 세지 않는다 | PRD 1장 |
+| P12 | **외부로 나가는 권한 토큰(예약 접근 토큰, 링크 토큰)은 평문으로 저장·기록하지 않는다.** 조회는 SHA-256 해시로, 링크 재생성은 AES-256-GCM 암호문 복호화로만 한다. 키는 DB 밖에 두고, DB·로그·응답 캐시·알림 payload 어디에도 원문을 남기지 않는다 | PLAN S15 |
 
 ---
 
@@ -123,14 +124,15 @@ PRD에 없거나 모호해서 이 계획에서 정한 것이다. PRD에 반영�
 | S3 | 예약 후보 간격 | `shop.slot_interval_minutes`(기본 30) 추가. PRD 6.2는 "매장 설정 가능"이라 했지만 컬럼이 없음 | M1, M3 |
 | S4 | 입금 기한 | `reservation.deposit_due_at` 추가. `생성 시각 + deposit_wait_hours`와 `시작 - 최소 리드타임` 중 이른 시각 | M1, M4 |
 | S5 | 알림 아웃박스 컬럼 | `notification_log`에 `recipient_type(CUSTOMER/OWNER)`, `recipient_phone`, `payload`, `attempt_count`, `next_attempt_at`, `dedupe_key`(유니크) 추가 | M1, M7 |
-| S6 | 멱등 키 저장 | `idempotency_key(shop_id, key, request_hash, response_status, response_body, created_at)`, `(shop_id, key)` 유니크, 24시간 보관 | M1, M4 |
+| S6 | 멱등 키 저장 | `idempotency_key(shop_id, idem_key, request_hash, reservation_id, created_at)`, `(shop_id, idem_key)` PK, 24시간 보관. 응답 본문에 예약 토큰이 들어가므로 응답을 저장하지 않고 `reservation_id`로 다시 만든다(S15) | M1, M4 |
 | S7 | 휴대폰 인증 | `phone_verification` 테이블과 API 2개 추가: `POST /api/shops/{slug}/phone-verifications`, `POST /api/shops/{slug}/phone-verifications/confirm`. 오류 코드 `VERIFICATION_FAILED`(422), `VERIFICATION_RATE_LIMITED`(429) 추가 | M1, M4 |
 | S8 | 손님 조회 | `GET /api/owner/customers?phone=` 추가. 수동 등록 화면의 노쇼 이력 경고에 사용 | M6 |
 | S9 | 근무시간·휴무 충돌 | 9·10번은 충돌이 있으면 저장하지 않고 409 + 목록 반환. 사장님이 확인 후 `confirm=true`로 다시 보내면 저장 (예약은 건드리지 않음) | M2 |
-| S10 | 링크 클릭 추적 | `notification_log.link_token`(무작위 128비트, 유니크) 추가. `GET /api/l/{linkToken}` → `clicked_at` 기록 후 `/r/:accessToken`으로 리다이렉트 (6.3 검증 데이터). 순차 번호인 `notification_log.id`를 경로에 쓰면 차례로 호출해 모든 예약의 `access_token`을 얻을 수 있으므로 금지 | M1, M7 |
+| S10 | 링크 클릭 추적 | 링크 전용 무작위 토큰(128비트) 추가, 저장은 S15 방식(`link_token_hash`·`link_token_enc`). `GET /api/l/{linkToken}` → `clicked_at` 기록 후 `/r/:accessToken`으로 리다이렉트 (6.3 검증 데이터). 순차 번호인 `notification_log.id`를 경로에 쓰면 차례로 호출해 모든 예약의 `access_token`을 얻을 수 있으므로 금지 | M1, M7 |
 | S11 | 리마인드 시각 | 전날 리마인드는 **전날 19:00(매장 시간대)**. 예약 생성이 그 이후면 생략. 3시간 전 리마인드는 생성~시작이 3시간 미만이면 생략 | M7 |
 | S12 | 도입 전 노쇼 기준선 | `shop.baseline_monthly_no_show` 추가, 가입 화면에서 입력 (6.3 기준선 설문) | M1, M2 |
 | S13 | 승인 대기 목록 | 별도 API 없이 6번에 `status` 필터 추가 (`?status=PENDING_APPROVAL`) | M8 |
+| S15 | 토큰 저장 방식 | `reservation.access_token` → `access_token_hash`(SHA-256, 유니크, 조회용) + `access_token_enc`(AES-256-GCM, 링크 재생성용). `notification_log.link_token`도 같은 방식. 키는 환경변수(운영은 KMS·비밀 관리자)로 주입하고 키 버전을 암호문 앞에 붙여 교체에 대비 (P12) | M0, M1, M4, M5, M7, M9 |
 | S14 | 시작 임박 예약의 승인 대기 | 보정한 승인 기한(`시작 - 최소 리드타임`)이 이미 지났으면 승인할 시간이 없으므로 예약을 받지 않고 422 `OUTSIDE_BOOKING_WINDOW` | M8 |
 
 ---
@@ -144,7 +146,7 @@ PRD에 없거나 모호해서 이 계획에서 정한 것이다. PRD에 반영�
 3. 프론트: 타입 오류·린트 오류 없음, 주요 상태(로딩·오류·빈 목록)가 화면에 처리돼 있다.
 4. 새 오류 코드는 `ErrorCode`에 추가되고 PRD 5장·10장 표와 일치한다.
 5. API 요청·응답이 바뀌면 PRD 5장(또는 이 문서의 보완 사항)에 반영한다.
-6. 2장 구현 원칙 P1~P11을 어기지 않는다.
+6. 2장 구현 원칙 P1~P12를 어기지 않는다.
 
 ---
 
@@ -165,4 +167,5 @@ PRD에 없거나 모호해서 이 계획에서 정한 것이다. PRD에 반영�
 | 관리형 PostgreSQL에서 `btree_gist` 확장을 못 씀 | P1 붕괴 | M0에서 배포 대상 DB의 확장 지원을 먼저 확인 (M9-7 선행 확인) |
 | 알림 대행사 미정·템플릿 사전 심사 지연 (알림톡은 템플릿 승인 필요) | M7 지연 | 어댑터 인터페이스 + Fake로 개발, 대행사·템플릿 신청은 늦어도 6주차에 시작 |
 | 카카오톡·인스타 인앱 브라우저의 쿠키·리다이렉트 차이 | 손님 흐름 이탈 | 손님 흐름은 쿠키에 의존하지 않음(토큰은 URL·요청 본문). M4부터 실기기로 수시 확인 |
+| 토큰 암호화 키 분실 | 이미 보낸 링크는 해시로 계속 동작하지만, 이후 알림에 링크를 다시 만들 수 없음 | 키를 비밀 관리자에 백업, 키 버전 관리. 분실 시 해당 예약에 새 토큰을 발급해 알림 재발송하는 절차를 M9-8 복구 절차서에 포함 |
 | 일정 지연 | 출시 지연 | M8의 예약금 필수 방식 → 승인 방식만 먼저, 정책 설정 화면 단순화 순으로 축소. M1·M4·M5는 축소하지 않음 |
