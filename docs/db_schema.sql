@@ -462,12 +462,15 @@ CREATE TABLE notification_log (
     attempt_count    integer      NOT NULL DEFAULT 0,
     next_attempt_at  timestamptz  NOT NULL DEFAULT now(),
     dedupe_key       varchar(100),
+    link_token       varchar(32),
     last_error       varchar(500),
     sent_at          timestamptz,
     clicked_at       timestamptz,
     created_at       timestamptz  NOT NULL DEFAULT now(),
 
     CONSTRAINT uq_notification_log_dedupe UNIQUE (dedupe_key),
+    CONSTRAINT uq_notification_log_link_token UNIQUE (link_token),
+    CONSTRAINT chk_notification_log_link_token CHECK (recipient_type <> 'CUSTOMER' OR link_token IS NOT NULL),
     CONSTRAINT chk_notification_log_type CHECK (type IN (
         'CONFIRM', 'REMIND', 'CANCEL', 'APPROVAL_REQUEST', 'APPROVED', 'REJECTED', 'CHANGE', 'EXPIRED'
     )),
@@ -481,7 +484,7 @@ CREATE INDEX ix_notification_log_pending     ON notification_log (next_attempt_a
 CREATE INDEX ix_notification_log_reservation ON notification_log (reservation_id);
 
 COMMENT ON TABLE  notification_log IS '알림 발송 대기열이자 발송 이력. 예약 처리와 같은 트랜잭션에서 PENDING으로 쌓고, 워커가 알림톡(실패 시 SMS)으로 발송 (PRD 10장 아웃박스). 리마인드 도달·클릭 데이터로 노쇼 대책 효과를 검증 (PRD 6.3)';
-COMMENT ON COLUMN notification_log.id IS '알림 ID (PK). 링크 클릭 추적 경로 /api/l/{id} 에 사용';
+COMMENT ON COLUMN notification_log.id IS '알림 ID (PK). 순차 번호라 추측 가능하므로 외부 링크에 노출하지 않음 (링크는 link_token 사용)';
 COMMENT ON COLUMN notification_log.reservation_id IS '관련 예약 ID (FK → reservation)';
 COMMENT ON COLUMN notification_log.type IS '알림 유형. CONFIRM=예약 확정·입금/승인 대기 안내, REMIND=리마인드, CANCEL=취소, APPROVAL_REQUEST=사장님 승인 요청, APPROVED=승인, REJECTED=거절, CHANGE=예약 변경(사장님 통지) [보완], EXPIRED=기한 만료 [보완]';
 COMMENT ON COLUMN notification_log.recipient_type IS '수신자 구분. CUSTOMER=손님, OWNER=사장님 [보완 S5]';
@@ -492,6 +495,7 @@ COMMENT ON COLUMN notification_log.payload IS '템플릿 변수 (매장명, 일�
 COMMENT ON COLUMN notification_log.attempt_count IS '발송 시도 횟수 (최대 3회 재시도) [보완 S5]';
 COMMENT ON COLUMN notification_log.next_attempt_at IS '다음 발송 시도 가능 시각. 워커는 이 시각이 지난 PENDING만 가져감 (재시도 백오프) [보완 S5]';
 COMMENT ON COLUMN notification_log.dedupe_key IS '중복 발송 방지 키 (예: REMIND:D1:{예약ID}:{시작시각}). 리마인드가 두 번 생성되지 않게 유니크 [보완 S5]';
+COMMENT ON COLUMN notification_log.link_token IS '링크 클릭 추적용 무작위 토큰(128비트, base64url 22자). 메시지 링크 /api/l/{link_token} 의 경로값으로, 클릭 시 clicked_at 기록 후 /r/{access_token} 으로 리다이렉트. 추측 불가해야 access_token 유출을 막을 수 있음. 손님 알림은 필수, 사장님 알림은 NULL (유니크) [보완 S10]';
 COMMENT ON COLUMN notification_log.last_error IS '마지막 발송 실패 사유 (대행사 응답 코드 등)';
 COMMENT ON COLUMN notification_log.sent_at IS '발송 완료 시각';
 COMMENT ON COLUMN notification_log.clicked_at IS '메시지 속 링크 최초 클릭 시각. 리마인드 클릭 vs 미클릭 노쇼율 비교 데이터 (PRD 6.3)';

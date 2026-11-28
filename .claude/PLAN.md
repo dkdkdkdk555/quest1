@@ -127,7 +127,7 @@ PRD에 없거나 모호해서 이 계획에서 정한 것이다. PRD에 반영�
 | S7 | 휴대폰 인증 | `phone_verification` 테이블과 API 2개 추가: `POST /api/shops/{slug}/phone-verifications`, `POST /api/shops/{slug}/phone-verifications/confirm`. 오류 코드 `VERIFICATION_FAILED`(422), `VERIFICATION_RATE_LIMITED`(429) 추가 | M1, M4 |
 | S8 | 손님 조회 | `GET /api/owner/customers?phone=` 추가. 수동 등록 화면의 노쇼 이력 경고에 사용 | M6 |
 | S9 | 근무시간·휴무 충돌 | 9·10번은 충돌이 있으면 저장하지 않고 409 + 목록 반환. 사장님이 확인 후 `confirm=true`로 다시 보내면 저장 (예약은 건드리지 않음) | M2 |
-| S10 | 링크 클릭 추적 | `GET /api/l/{notificationId}` → `clicked_at` 기록 후 `/r/:accessToken`으로 리다이렉트 (6.3 검증 데이터) | M7 |
+| S10 | 링크 클릭 추적 | `notification_log.link_token`(무작위 128비트, 유니크) 추가. `GET /api/l/{linkToken}` → `clicked_at` 기록 후 `/r/:accessToken`으로 리다이렉트 (6.3 검증 데이터). 순차 번호인 `notification_log.id`를 경로에 쓰면 차례로 호출해 모든 예약의 `access_token`을 얻을 수 있으므로 금지 | M1, M7 |
 | S11 | 리마인드 시각 | 전날 리마인드는 **전날 19:00(매장 시간대)**. 예약 생성이 그 이후면 생략. 3시간 전 리마인드는 생성~시작이 3시간 미만이면 생략 | M7 |
 | S12 | 도입 전 노쇼 기준선 | `shop.baseline_monthly_no_show` 추가, 가입 화면에서 입력 (6.3 기준선 설문) | M1, M2 |
 | S13 | 승인 대기 목록 | 별도 API 없이 6번에 `status` 필터 추가 (`?status=PENDING_APPROVAL`) | M8 |
