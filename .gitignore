@@ -1,0 +1,26 @@
+# OS·에디터
+.DS_Store
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# 비밀 값 (토큰 암호화 키, DB 비밀번호 등은 저장소에 두지 않는다)
+.env
+.env.*
+!.env.example
+
+# 백엔드 (Gradle)
+backend/.gradle/
+backend/build/
+backend/out/
+backend/bin/
+
+# 프론트엔드 (Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+*.local
+
+# 로그
+*.log
