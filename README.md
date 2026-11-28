@@ -57,5 +57,5 @@ GitHub Actions(`.github/workflows/ci.yml`)가 푸시·PR마다 같은 검사를 
 |---|---|---|
 | `SPRING_PROFILES_ACTIVE` | `local` / `test` / `prod` | |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | prod DB 접속 | local은 `application-local.yml` 기본값 사용 |
-| `APP_TOKEN_ACTIVE_VERSION` | 예약·링크 토큰 암호화에 쓸 키 버전 | PLAN P12·S15 |
-| `APP_TOKEN_KEYS_<버전>` | 버전별 AES-256 키 (base64, 32바이트) | prod는 비밀 관리자에서 주입. **저장소에 커밋 금지** |
+| `APP_TOKEN_ACTIVE_VERSION` | 예약·링크 토큰 암호화에 쓸 키 버전 (예: `v1`) | PLAN P12·S15 |
+| `APP_TOKEN_KEYS_<버전>` | 버전별 AES-256 키 (base64, 32바이트). 예: `APP_TOKEN_KEYS_V1` | prod는 비밀 관리자에서 주입. **저장소에 커밋 금지**. 키 생성: `openssl rand -base64 32` |

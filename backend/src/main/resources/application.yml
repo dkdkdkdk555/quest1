@@ -1,0 +1,46 @@
+# 공통 설정. 프로파일별 값은 application-{local,test,prod}.yml
+spring:
+  application:
+    name: shopbooking
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate          # 스키마는 Flyway 단독 관리 (docs/db_schema.sql 원본)
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC          # timestamptz는 UTC로 읽고 쓴다 (PLAN P7)
+  flyway:
+    locations: classpath:db/migration
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false   # Instant → "2026-12-01T01:00:00Z" (ISO-8601)
+    time-zone: UTC
+    default-property-inclusion: non_null # ErrorResponse.details 등 null 필드는 생략
+  session:
+    jdbc:
+      initialize-schema: never    # 세션 테이블은 Flyway가 만든다 (M1-4)
+      cleanup-cron: "-"           # 세션 테이블이 생기는 M1-4 전까지 만료 세션 정리 작업을 끈다
+
+server:
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      base-path: /api/actuator    # Nginx·Vite가 /api만 백엔드로 넘기므로 같은 경로 아래에 둔다
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+# 예약·링크 토큰 암호화 키 (PLAN P12·S15). 값은 프로파일 파일 또는 환경 변수로 주입:
+#   APP_TOKEN_ACTIVE_VERSION=v1, APP_TOKEN_KEYS_V1=<base64 32바이트>
+app:
+  token:
+    active-version:
+    keys: {}

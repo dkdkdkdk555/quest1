@@ -1,0 +1,13 @@
+# 운영. 비밀 값은 모두 환경 변수(비밀 관리자)로 주입하고 이 파일에는 두지 않는다
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+logging:
+  structured:
+    format:
+      console: ecs                # JSON 구조화 로그 (PRD 9장 모니터링)
+
+# app.token.active-version / app.token.keys.* 는 APP_TOKEN_ACTIVE_VERSION, APP_TOKEN_KEYS_<버전> 환경 변수로 주입

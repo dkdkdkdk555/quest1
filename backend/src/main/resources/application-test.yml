@@ -1,0 +1,6 @@
+# 테스트. DB 접속 정보는 Testcontainers가 주입한다 (IntegrationTestBase)
+app:
+  token:
+    active-version: v1
+    keys:
+      v1: dGVzdC1vbmx5LWtleS0zMi1ieXRlcy1sb25nLSEhISE=   # 테스트 전용 고정 키

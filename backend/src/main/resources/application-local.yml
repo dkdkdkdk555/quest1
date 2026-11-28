@@ -1,0 +1,12 @@
+# 로컬 개발 (infra/docker-compose.yml의 PostgreSQL 16)
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/shopbooking
+    username: shopbooking
+    password: shopbooking
+
+app:
+  token:
+    active-version: v1
+    keys:
+      v1: bG9jYWwtZGV2LW9ubHkta2V5LWRvLW5vdC11c2UtISE=   # 로컬 전용 고정 키. 운영 사용 금지

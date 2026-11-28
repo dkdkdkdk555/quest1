@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Windows 스크립트는 CRLF 유지
+*.bat text eol=crlf
