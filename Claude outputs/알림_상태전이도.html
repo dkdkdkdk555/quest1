@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>알림 상태와 상태 전이도</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1f2328;
+    --muted: #59636e;
+    --line: #8c959f;
+    --border: #d0d7de;
+    --node: #f6f8fa;
+    --retry: #0969da;
+    --fail: #cf222e;
+    --unknown: #bf8700;
+    --ok: #1a7f37;
+    --ops: #8250df;
+    --halo: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #6e7681;
+      --border: #3d444d; --node: #161b22; --retry: #4493f8; --fail: #f85149;
+      --unknown: #d29922; --ok: #3fb950; --ops: #ab7df8; --halo: #0d1117;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 48px; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    line-height: 1.5;
+  }
+  main { max-width: 1200px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  .diagram { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; padding: 8px; }
+  svg { display: block; width: 100%; min-width: 960px; height: auto; }
+  .node rect { fill: var(--node); stroke: var(--fg); stroke-width: 1.5; }
+  .node .name { font-size: 17px; font-weight: 700; fill: var(--fg); }
+  .node .desc { font-size: 12px; fill: var(--muted); }
+  .node.sent rect { stroke: var(--ok); }
+  .node.failed rect { stroke: var(--fail); }
+  .node.unknown rect { stroke: var(--unknown); }
+  .edge path { fill: none; stroke-width: 1.8; }
+  .edge text {
+    font-size: 12.5px; paint-order: stroke; stroke: var(--halo); stroke-width: 5px;
+    stroke-linejoin: round;
+  }
+  .edge.base path { stroke: var(--line); } .edge.base text { fill: var(--fg); }
+  .edge.retry path { stroke: var(--retry); } .edge.retry text { fill: var(--retry); }
+  .edge.fail path { stroke: var(--fail); } .edge.fail text { fill: var(--fail); }
+  .edge.unknown path { stroke: var(--unknown); } .edge.unknown text { fill: var(--unknown); }
+  .edge.ok path { stroke: var(--ok); } .edge.ok text { fill: var(--ok); }
+  .edge.ops path { stroke: var(--ops); stroke-dasharray: 7 5; } .edge.ops text { fill: var(--ops); }
+  .edge.planned path { stroke: var(--line); stroke-dasharray: 3 4; } .edge.planned text { fill: var(--muted); }
+  .edge { transition: opacity .15s; }
+  svg.focus .edge { opacity: .15; }
+  svg.focus .edge.on { opacity: 1; }
+  svg.focus .edge.on path { stroke-width: 3; }
+
+  h2 { font-size: 17px; margin: 32px 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  tbody tr[data-edge] { cursor: pointer; }
+  tbody tr[data-edge]:hover, tbody tr.on { background: var(--node); }
+  .code { font-weight: 700; white-space: nowrap; }
+  .c-retry { color: var(--retry); } .c-fail { color: var(--fail); } .c-unknown { color: var(--unknown); }
+  .c-ok { color: var(--ok); } .c-ops { color: var(--ops); } .c-muted { color: var(--muted); }
+  .tag { display: inline-block; font-size: 12px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 22px; height: 0; border-top: 2px solid currentColor; vertical-align: middle; margin-right: 6px; }
+  .legend .l-ops::before { border-top-style: dashed; }
+  .legend .l-planned::before { border-top-style: dotted; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>알림 상태와 상태 전이도</h1>
+  <p class="sub">문제 2 · 알림 발송 시스템. 표의 행에 마우스를 올리면 해당 전이가 그림에서 강조됩니다.</p>
+
+  <div class="diagram">
+  <svg id="sd" viewBox="0 80 1200 640" role="img" aria-label="알림 상태 전이도">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>
+      </marker>
+      <marker id="a-base" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker>
+      <marker id="a-retry" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--retry)"/></marker>
+      <marker id="a-fail" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--fail)"/></marker>
+      <marker id="a-unknown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--unknown)"/></marker>
+      <marker id="a-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ok)"/></marker>
+      <marker id="a-ops" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ops)"/></marker>
+    </defs>
+
+    <!-- ===== 전이 (선을 노드보다 먼저 그려 노드 아래로) ===== -->
+    <g class="edge base" data-edge="accept">
+      <path d="M106 380 H173" marker-end="url(#a-base)"/>
+      <text x="140" y="370" text-anchor="middle">접수</text>
+    </g>
+    <g class="edge base" data-edge="claim">
+      <path d="M345 372 H553" marker-end="url(#a-base)"/>
+      <text x="449" y="362" text-anchor="middle">① 집기</text>
+    </g>
+    <g class="edge ok" data-edge="sent">
+      <path d="M725 380 H933" marker-end="url(#a-ok)"/>
+      <text x="829" y="370" text-anchor="middle">③ 2xx 성공</text>
+    </g>
+    <g class="edge base" data-edge="end">
+      <path d="M1105 380 H1150" marker-end="url(#a-base)"/>
+    </g>
+
+    <!-- PROCESSING → PENDING (R1~R4) : 바깥쪽일수록 아래 차선 -->
+    <g class="edge retry" data-edge="R1">
+      <path d="M575 412 V450 H330 V414" marker-end="url(#a-retry)"/>
+      <text x="452" y="444" text-anchor="middle">R1 재시도 대기 (백오프)</text>
+    </g>
+    <g class="edge retry" data-edge="R2">
+      <path d="M600 412 V480 H305 V414" marker-end="url(#a-retry)"/>
+      <text x="452" y="474" text-anchor="middle">R2 401·403 → 채널 중지</text>
+    </g>
+    <g class="edge retry" data-edge="R3">
+      <path d="M625 412 V510 H280 V414" marker-end="url(#a-retry)"/>
+      <text x="452" y="504" text-anchor="middle">R3 브레이커 열림 (호출 안 함)</text>
+    </g>
+    <g class="edge retry" data-edge="R4">
+      <path d="M650 412 V540 H255 V414" marker-end="url(#a-retry)"/>
+      <text x="452" y="534" text-anchor="middle">R4 정리 작업: 호출 전 다운</text>
+    </g>
+
+    <!-- PROCESSING → FAILED (F1, F2) -->
+    <g class="edge fail" data-edge="F1">
+      <path d="M615 348 V164" marker-end="url(#a-fail)"/>
+      <text x="605" y="262" text-anchor="end">F1 알림 내용 오류 (400·404·422)</text>
+    </g>
+    <g class="edge fail" data-edge="F2">
+      <path d="M665 348 V164" marker-end="url(#a-fail)"/>
+      <text x="675" y="262">F2 최대 시도 횟수 도달</text>
+    </g>
+
+    <!-- FAILED → PENDING (운영자) -->
+    <g class="edge ops" data-edge="failedResend">
+      <path d="M555 145 H290 V346" marker-end="url(#a-ops)"/>
+      <text x="422" y="164" text-anchor="middle">운영자 재발송 (원인 수정 후)</text>
+    </g>
+
+    <!-- PROCESSING → UNKNOWN (U1, U2) -->
+    <g class="edge unknown" data-edge="U1">
+      <path d="M715 412 V585 H933" marker-end="url(#a-unknown)"/>
+      <text x="826" y="578" text-anchor="middle">U1 응답 타임아웃</text>
+    </g>
+    <g class="edge unknown" data-edge="U2">
+      <path d="M690 412 V615 H933" marker-end="url(#a-unknown)"/>
+      <text x="812" y="608" text-anchor="middle">U2 정리 작업: 호출 중 다운</text>
+    </g>
+
+    <!-- UNKNOWN → PENDING (운영자) -->
+    <g class="edge ops" data-edge="unknownResend">
+      <path d="M1020 632 V700 H200 V414" marker-end="url(#a-ops)"/>
+      <text x="610" y="692" text-anchor="middle">운영자 재발송 (실제 발송 여부 확인 후)</text>
+    </g>
+
+    <!-- ===== 노드 ===== -->
+    <circle cx="96" cy="380" r="10" style="fill:var(--fg)"/>
+    <circle cx="1166" cy="380" r="13" style="fill:none;stroke:var(--fg);stroke-width:1.5"/>
+    <circle cx="1166" cy="380" r="8" style="fill:var(--fg)"/>
+
+    <g class="node">
+      <rect x="175" y="348" width="170" height="64" rx="10"/>
+      <text class="name" x="260" y="375" text-anchor="middle">PENDING</text>
+      <text class="desc" x="260" y="396" text-anchor="middle">대기 (즉시·예약·재시도)</text>
+    </g>
+    <g class="node">
+      <rect x="555" y="348" width="170" height="64" rx="10"/>
+      <text class="name" x="640" y="375" text-anchor="middle">PROCESSING</text>
+      <text class="desc" x="640" y="396" text-anchor="middle">처리 중 (lock_token·리스)</text>
+    </g>
+    <g class="node sent">
+      <rect x="935" y="348" width="170" height="64" rx="10"/>
+      <text class="name" x="1020" y="375" text-anchor="middle">SENT</text>
+      <text class="desc" x="1020" y="396" text-anchor="middle">발송 완료 (종료)</text>
+    </g>
+    <g class="node failed">
+      <rect x="555" y="98" width="170" height="64" rx="10"/>
+      <text class="name" x="640" y="125" text-anchor="middle">FAILED</text>
+      <text class="desc" x="640" y="146" text-anchor="middle">실패 확정 · DLQ 역할</text>
+    </g>
+    <g class="node unknown">
+      <rect x="935" y="568" width="170" height="64" rx="10"/>
+      <text class="name" x="1020" y="595" text-anchor="middle">UNKNOWN</text>
+      <text class="desc" x="1020" y="616" text-anchor="middle">결과 불명 · 자동 재발송 안 함</text>
+    </g>
+  </svg>
+  </div>
+
+  <div class="legend">
+    <span class="c-muted">기본 흐름</span>
+    <span class="c-ok">성공</span>
+    <span class="c-retry">PENDING으로 재대기</span>
+    <span class="c-fail">실패 확정</span>
+    <span class="c-unknown">결과 불명</span>
+    <span class="c-ops l-ops">운영자 조치</span>
+  </div>
+
+  <h2>상태</h2>
+  <table>
+    <thead><tr><th>상태</th><th>뜻</th><th>구분</th></tr></thead>
+    <tbody>
+      <tr><td class="code">PENDING</td><td>보낼 차례를 기다림. 즉시 발송·예약 발송·재시도 대기를 모두 포함하고 <code>next_attempt_at</code>으로 구분한다. 집기 조건 하나(<code>next_attempt_at ≤ now()</code>)로 세 경우를 처리하기 위해 상태를 나누지 않았다.</td><td><span class="tag">대기</span></td></tr>
+      <tr><td class="code">PROCESSING</td><td>한 집기가 소유 중. <code>lock_token</code>(집기마다 새로 발급)과 <code>locked_until</code>(리스)로 소유권을 표시한다.</td><td><span class="tag">진행</span></td></tr>
+      <tr><td class="code c-ok">SENT</td><td>업체가 2xx로 접수를 확인함.</td><td><span class="tag">종료</span></td></tr>
+      <tr><td class="code c-fail">FAILED</td><td>재시도해도 안 되거나 최대 시도 횟수를 넘음. 지우지 않고 남겨 원인 수정 후 재발송할 수 있게 한다(DLQ 역할).</td><td><span class="tag">종료</span> 운영자 재발송 가능</td></tr>
+      <tr><td class="code c-unknown">UNKNOWN</td><td>업체가 실제로 보냈는지 알 수 없음. 중복을 막기 위해 자동 재발송하지 않고 운영자 알람을 보낸다.</td><td><span class="tag">종료</span> 운영자 확인 후 재발송 가능</td></tr>
+    </tbody>
+  </table>
+
+  <h2>전이</h2>
+  <table>
+    <thead><tr><th>코드</th><th>전이</th><th>조건</th><th>처리 주체</th></tr></thead>
+    <tbody>
+      <tr data-edge="accept"><td class="code c-muted">-</td><td>시작 → PENDING</td><td>접수. 즉시 발송이면 <code>next_attempt_at</code> = 접수 시각, 예약 발송이면 예약 시각. <code>(client_id, idempotency_key)</code> 유니크로 같은 요청은 한 건만 생성</td><td>접수 API</td></tr>
+      <tr data-edge="claim"><td class="code c-muted">-</td><td>PENDING → PROCESSING</td><td><code>next_attempt_at ≤ now()</code>, 브레이커가 열린 채널·수동 중지 채널이 아님. <code>FOR UPDATE SKIP LOCKED</code>로 빈 스레드 수만큼 집고 <code>lock_token</code> 발급</td><td>① 집기</td></tr>
+      <tr data-edge="sent"><td class="code c-ok">-</td><td>PROCESSING → SENT</td><td>업체 2xx 응답</td><td>③ 결과 기록</td></tr>
+      <tr data-edge="R1"><td class="code c-retry">R1</td><td>PROCESSING → PENDING</td><td>5xx·429·408·연결 타임아웃, 최대 시도 횟수 미만 → <code>next_attempt_at = now() + 백오프</code> (429는 업체가 알려준 대기 시간 이후)</td><td>③ 결과 기록</td></tr>
+      <tr data-edge="R2"><td class="code c-retry">R2</td><td>PROCESSING → PENDING</td><td>401·403 (우리 인증 설정 문제) → 시도 횟수 되돌림, <code>channel_control</code>에 채널 중지 기록, 운영자 알람. 운영자가 중지를 풀면 바로 다시 집힘</td><td>③ 결과 기록</td></tr>
+      <tr data-edge="R3"><td class="code c-retry">R3</td><td>PROCESSING → PENDING</td><td>호출 직전 브레이커가 열려 있음 → 호출하지 않음. 시도 기록·시도 횟수 증가 없음, <code>next_attempt_at</code>을 브레이커 대기 시간 뒤로</td><td>② 소유권 확인</td></tr>
+      <tr data-edge="R4"><td class="code c-retry">R4</td><td>PROCESSING → PENDING</td><td>리스 만료 + 결과 없는 시도 기록 <b>없음</b> → 호출 전에 서버 다운 → 확실히 안 보내졌으므로 다시 대기열로</td><td>정리 작업 (ShedLock)</td></tr>
+      <tr data-edge="F1"><td class="code c-fail">F1</td><td>PROCESSING → FAILED</td><td>400·404·422 등 알림 내용 오류. 재시도해도 같은 결과이므로 호출 서비스가 요청을 고쳐 새로 보내야 함</td><td>③ 결과 기록</td></tr>
+      <tr data-edge="F2"><td class="code c-fail">F2</td><td>PROCESSING → FAILED</td><td>R1 조건인데 최대 시도 횟수 도달</td><td>③ 결과 기록</td></tr>
+      <tr data-edge="U1"><td class="code c-unknown">U1</td><td>PROCESSING → UNKNOWN</td><td>응답 타임아웃 (업체는 보냈을 수 있음)</td><td>③ 결과 기록</td></tr>
+      <tr data-edge="U2"><td class="code c-unknown">U2</td><td>PROCESSING → UNKNOWN</td><td>리스 만료 + 결과 없는 시도 기록 <b>있음</b> → 업체 호출 중 서버 다운 가능성</td><td>정리 작업 (ShedLock)</td></tr>
+      <tr data-edge="failedResend"><td class="code c-ops">-</td><td>FAILED → PENDING</td><td>원인을 고친 뒤 재발송. 시도 횟수 초기화</td><td>운영자</td></tr>
+      <tr data-edge="unknownResend"><td class="code c-ops">-</td><td>UNKNOWN → PENDING</td><td>실제 발송 여부를 확인한 뒤 재발송 (확인 없이 재발송하면 중복 가능)</td><td>운영자</td></tr>
+    </tbody>
+  </table>
+  <p class="note">알림 유효 기한(만료 시각)은 이번 범위에서 다루지 않는다. 브레이커 열림·채널 중지 동안 대기한 알림은 복구 후 늦게 발송될 수 있다. 리스 만료만으로는 다시 보내지 않는다. 리스가 끝난 PROCESSING 건은 정리 작업이 시도 기록을 보고 R4(PENDING) 또는 U2(UNKNOWN)로 나눈다.</p>
+</main>
+
+<script>
+  (function () {
+    var svg = document.getElementById('sd');
+    var rows = document.querySelectorAll('tr[data-edge]');
+    function focus(key, on) {
+      var edges = svg.querySelectorAll('.edge[data-edge="' + key + '"]');
+      if (!edges.length) return;
+      svg.classList.toggle('focus', on);
+      edges.forEach(function (e) { e.classList.toggle('on', on); });
+    }
+    rows.forEach(function (row) {
+      var key = row.getAttribute('data-edge');
+      row.addEventListener('mouseenter', function () { focus(key, true); row.classList.add('on'); });
+      row.addEventListener('mouseleave', function () { focus(key, false); row.classList.remove('on'); });
+    });
+    svg.querySelectorAll('.edge').forEach(function (edge) {
+      var key = edge.getAttribute('data-edge');
+      var row = document.querySelector('tr[data-edge="' + key + '"]');
+      edge.style.cursor = row ? 'pointer' : 'default';
+      edge.addEventListener('mouseenter', function () { focus(key, true); if (row) row.classList.add('on'); });
+      edge.addEventListener('mouseleave', function () { focus(key, false); if (row) row.classList.remove('on'); });
+    });
+  })();
+</script>
+</body>
+</html>
